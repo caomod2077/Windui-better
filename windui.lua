@@ -5393,8 +5393,14 @@ if not ag:match"/$"then
 ae.Path=ag.."/"
 end
 
-if not isfolder(ae.Path)then
-makefolder(ae.Path)
+if isfolder and makefolder then
+local cur=""
+for seg in ae.Path:gmatch"[^/\\]+"do
+cur=cur==""and seg or(cur.."/"..seg)
+if not isfolder(cur)then
+pcall(makefolder,cur)
+end
+end
 end
 
 return true
@@ -15309,40 +15315,51 @@ end
 
 
 
-if typeof(aw.Background)=="string"and l then
-h=true
+local function ensureAssetDir(dir)
+if not isfolder or not makefolder then return end
+local cur=""
+for seg in tostring(dir):gmatch"[^/\\]+"do
+cur=cur==""and seg or(cur.."/"..seg)
+if not isfolder(cur)then
+pcall(makefolder,cur)
+end
+end
+end
 
-if string.find(l,"http")then
-local r=(aw.Folder or"Temp").."/assets/."..an.SanitizeFilename(l)..".webm"
-if not isfile(r)then
+local function resolveBackgroundUrl(url,ext)
+local assetsDir="WindUI/"..(aw.Folder or"Temp").."/assets"
+ensureAssetDir(assetsDir)
+local r=assetsDir.."/."..an.SanitizeFilename(url)..ext
+if isfile and not isfile(r)then
 local u,v=pcall(function()
-
-
-
-
-
-local u=game.HttpGet and game:HttpGet(l)
+local body=game.HttpGet and game:HttpGet(url)
 or an.Request{
-Url=l,
+Url=url,
 Method="GET",
 Headers={["User-Agent"]="Roblox/Exploit"},
 }.Body
-
-writefile(r,u)
+writefile(r,body)
 end)
 if not u then
-warn("[ WindUI.Window.Background ] Failed to download video: "..tostring(v))
+warn("[ WindUI.Window.Background ] Failed to download asset: "..tostring(v))
 end
 end
-
 local u,v=pcall(function()
 return getcustomasset(r)
 end)
 if not u then
 warn("[ WindUI.Window.Background ] Failed to load custom asset: "..tostring(v))
+return""
 end
+return v
+end
+
+if typeof(aw.Background)=="string"and l then
+h=true
+
+if string.find(l,"http")then
+l=resolveBackgroundUrl(l,".webm")
 warn"[ WindUI.Window.Background ] VideoFrame may not work with custom video"
-l=v
 end
 
 i=ao("VideoFrame",{
@@ -15358,35 +15375,7 @@ CornerRadius=UDim.new(0,aw.UICorner),
 })
 i:Play()
 elseif m then
-local r=(aw.Folder or"Temp")
-.."/assets/."
-..an.SanitizeFilename(m)
-..GetImageExtension(m)
-
-if isfile and not isfile(r)then
-local u,v=pcall(function()
-local u=game.HttpGet and game:HttpGet(m)
-or an.Request{
-Url=m,
-Method="GET",
-Headers={["User-Agent"]="Roblox/Exploit"},
-}.Body
-
-writefile(r,u)
-end)
-
-if not u then
-warn("[ Window.Background ] Failed to download image: "..tostring(v))
-end
-end
-
-local u,v=pcall(function()
-return getcustomasset(r)
-end)
-
-if not u then
-warn("[ Window.Background ] Failed to load custom asset: "..tostring(v))
-end
+local v=resolveBackgroundUrl(m,GetImageExtension(m))
 
 i=ao("ImageLabel",{
 BackgroundTransparency=1,
@@ -16386,7 +16375,40 @@ end
 end
 
 function aw.SetBackgroundImage(A,B)
-aw.UIElements.Main.Background.ImageLabel.Image=B
+local raw=typeof(B)=="string"and B or""
+aw.Background=raw
+local bgFrame=aw.UIElements and aw.UIElements.Main and aw.UIElements.Main:FindFirstChild"Background"
+if not bgFrame then return end
+if not i or not i:IsA"ImageLabel"or not i.Parent then
+local existing=bgFrame:FindFirstChildWhichIsA"ImageLabel"
+if existing then
+i=existing
+elseif raw~=""then
+i=ao("ImageLabel",{
+BackgroundTransparency=1,
+Size=UDim2.new(1,0,1,0),
+Image="",
+ImageTransparency=aw.BackgroundImageTransparency,
+ScaleType="Crop",
+Parent=bgFrame,
+},{
+ao("UICorner",{
+CornerRadius=UDim.new(0,aw.UICorner),
+}),
+})
+end
+end
+if not i or not i:IsA"ImageLabel"then return end
+if raw==""then
+i.Image=""
+i.ImageTransparency=1
+return
+end
+if string.match(raw,"^https?://.+")then
+raw=resolveBackgroundUrl(raw,GetImageExtension(raw))
+end
+i.Image=raw
+i.ImageTransparency=aw.BackgroundImageTransparency
 end
 function aw.SetBackgroundImageTransparency(A,B)
 if i and i:IsA"ImageLabel"then
@@ -16536,11 +16558,29 @@ end
 return aw
 end
 
+local _visTweens={}
+local _visGen=0
+local function cancelVisTweens()
+for idx=#_visTweens,1,-1 do
+local tw=_visTweens[idx]
+_visTweens[idx]=nil
+if tw then pcall(tw.Cancel,tw)end
+end
+end
+local function playVisTween(tw)
+if not tw then return end
+_visTweens[#_visTweens+1]=tw
+tw:Play()
+end
+
 function aw.Open(C)
 if aw.Destroyed then
 return
 end
-task.spawn(function()
+_visGen=_visGen+1
+cancelVisTweens()
+aw.Closed=false
+
 if aw.OnOpenCallback then
 task.spawn(function()
 an.SafeCallback(aw.OnOpenCallback)
@@ -16548,55 +16588,51 @@ end)
 end
 
 if aw.BackgroundBlur then
-task.spawn(function()
 pcall(function()
-local l = game:GetService("Lighting")
-local b = l:FindFirstChild("WindUI_BackgroundBlur") or Instance.new("BlurEffect")
-b.Name = "WindUI_BackgroundBlur"
-b.Size = 16
-b.Parent = l
-end)
+local l=game:GetService("Lighting")
+local bBlur=l:FindFirstChild("WindUI_BackgroundBlur")or Instance.new("BlurEffect")
+bBlur.Name="WindUI_BackgroundBlur"
+bBlur.Size=16
+bBlur.Parent=l
 end)
 end
 
-task.wait(0.06)
-aw.Closed=false
-
-aw.UIElements.Main.Size=UDim2.new(aw.Size.X.Scale,aw.Size.X.Offset,0,100)
-
-ap(aw.UIElements.Main,0.68,{
-Size=aw.Size,
-},Enum.EasingStyle.Quint,Enum.EasingDirection.Out):Play()
-
+if aw.UIElements.Main.Size~=aw.Size then
+aw.UIElements.Main.Size=aw.Size
+end
 if av.WindUI and av.WindUI.UIScaleObj then
-local targetScale = av.WindUI.UIScale or 1
-av.WindUI.UIScaleObj.Scale = targetScale * 0.94
-ap(av.WindUI.UIScaleObj, 0.42, {
-Scale = targetScale,
-}, Enum.EasingStyle.Back, Enum.EasingDirection.Out):Play()
+local targetScale=av.WindUI.UIScale or 1
+if av.WindUI.UIScaleObj.Scale~=targetScale then
+av.WindUI.UIScaleObj.Scale=targetScale
+end
+end
+
+aw.CanDropdown=true
+aw.UIElements.Main.Visible=true
+local innerMain=aw.UIElements.Main:FindFirstChild"Main"
+if innerMain then
+innerMain.Visible=true
 end
 
 if aw.UIElements.BackgroundGradient then
-ap(aw.UIElements.BackgroundGradient,0.2,{
+playVisTween(ap(aw.UIElements.BackgroundGradient,0.32,{
 ImageTransparency=0,
-},Enum.EasingStyle.Quint,Enum.EasingDirection.Out):Play()
+},Enum.EasingStyle.Quint,Enum.EasingDirection.Out))
 end
 
-aw.UIElements.Main.Background.ImageTransparency=1
-local curThemeTrans = an.GetThemeProperty and an.GetThemeProperty("BackgroundTransparency", an.Theme)
-local targetBgTrans = (aw.Transparent and av.WindUI.TransparencyValue) or (typeof(curThemeTrans) == "number" and curThemeTrans) or 0
-ap(aw.UIElements.Main.Background,0.4,{
-
+local curThemeTrans=an.GetThemeProperty and an.GetThemeProperty("BackgroundTransparency",an.Theme)
+local targetBgTrans=(aw.Transparent and av.WindUI.TransparencyValue)or(typeof(curThemeTrans)=="number"and curThemeTrans)or 0
+playVisTween(ap(aw.UIElements.Main.Background,0.32,{
 ImageTransparency=targetBgTrans,
-},Enum.EasingStyle.Exponential,Enum.EasingDirection.Out):Play()
+},Enum.EasingStyle.Quint,Enum.EasingDirection.Out))
 
 if i then
 if i:IsA"VideoFrame"then
 i.Visible=true
-else
-ap(i,0.2,{
+elseif typeof(aw.Background)=="string"and aw.Background~=""then
+playVisTween(ap(i,0.32,{
 ImageTransparency=aw.BackgroundImageTransparency,
-},Enum.EasingStyle.Quint,Enum.EasingDirection.Out):Play()
+},Enum.EasingStyle.Quint,Enum.EasingDirection.Out))
 end
 end
 
@@ -16604,62 +16640,27 @@ if aw.OpenButtonMain and aw.IsOpenButtonEnabled then
 aw.OpenButtonMain:Visible(false)
 end
 
-
-
-
-
-
-
-
-
-ap(
-b,
-0.25,
-{ImageTransparency=aw.ShadowTransparency},
-Enum.EasingStyle.Quint,
-Enum.EasingDirection.Out
-):Play()
-
-
-
-
-ap(
-r,
-0.45,
-{Size=UDim2.new(0,aw.DragFrameSize,0,4),ImageTransparency=0.8},
-Enum.EasingStyle.Exponential,
-Enum.EasingDirection.Out
-):Play()
+playVisTween(ap(b,0.32,{ImageTransparency=aw.ShadowTransparency},Enum.EasingStyle.Quint,Enum.EasingDirection.Out))
+playVisTween(ap(r,0.32,{Size=UDim2.new(0,aw.DragFrameSize,0,4),ImageTransparency=0.8},Enum.EasingStyle.Quint,Enum.EasingDirection.Out))
 z:Set(true)
 
 if aw.Resizable then
-ap(
-az.ImageLabel,
-0.45,
-{ImageTransparency=0.8},
-Enum.EasingStyle.Exponential,
-Enum.EasingDirection.Out
-):Play()
+playVisTween(ap(az.ImageLabel,0.32,{ImageTransparency=0.8},Enum.EasingStyle.Quint,Enum.EasingDirection.Out))
 aw.CanResize=true
 end
 
-aw.CanDropdown=true
-aw.UIElements.Main.Visible=true
-
-
-
-aw.UIElements.Main:WaitForChild"Main".Visible=true
-
 av.WindUI:ToggleAcrylic(true)
-
-end)
 end
+
 function aw.Close(C)
 if aw.Destroyed then
 return
 end
 
 local F={}
+_visGen=_visGen+1
+local gen=_visGen
+cancelVisTweens()
 
 if aw.OnCloseCallback then
 task.spawn(function()
@@ -16668,85 +16669,53 @@ end)
 end
 
 if aw.BackgroundBlur then
-task.spawn(function()
 pcall(function()
-local b = game:GetService("Lighting"):FindFirstChild("WindUI_BackgroundBlur")
-if b then b:Destroy() end
-end)
+local bBlur=game:GetService("Lighting"):FindFirstChild("WindUI_BackgroundBlur")
+if bBlur then bBlur:Destroy()end
 end)
 end
 
 av.WindUI:ToggleAcrylic(false)
 
-if aw.UIElements.Main and aw.UIElements.Main:WaitForChild"Main"then
-aw.UIElements.Main.Main.Visible=false
+local innerMain=aw.UIElements.Main and aw.UIElements.Main:FindFirstChild"Main"
+if innerMain then
+innerMain.Visible=false
 end
 
 aw.CanDropdown=false
 aw.Closed=true
 
-ap(aw.UIElements.Main,0.9,{
-
-Size=UDim2.new(aw.Size.X.Scale,aw.Size.X.Offset,0,0),
-},Enum.EasingStyle.Quint,Enum.EasingDirection.Out):Play()
 if aw.UIElements.BackgroundGradient then
-ap(aw.UIElements.BackgroundGradient,0.2,{
+playVisTween(ap(aw.UIElements.BackgroundGradient,0.32,{
 ImageTransparency=1,
-},Enum.EasingStyle.Quint,Enum.EasingDirection.InOut):Play()
+},Enum.EasingStyle.Quint,Enum.EasingDirection.Out))
 end
 
-ap(aw.UIElements.Main.Background,0.3,{
-
+playVisTween(ap(aw.UIElements.Main.Background,0.32,{
 ImageTransparency=1,
-},Enum.EasingStyle.Exponential,Enum.EasingDirection.InOut):Play()
-
-
-
-
-
-
-
+},Enum.EasingStyle.Quint,Enum.EasingDirection.Out))
 
 if i then
 if i:IsA"VideoFrame"then
 i.Visible=false
 else
-ap(i,0.3,{
+playVisTween(ap(i,0.32,{
 ImageTransparency=1,
-},Enum.EasingStyle.Quint,Enum.EasingDirection.Out):Play()
+},Enum.EasingStyle.Quint,Enum.EasingDirection.Out))
 end
 end
-ap(b,0.25,{ImageTransparency=1},Enum.EasingStyle.Quint,Enum.EasingDirection.Out):Play()
 
-
-
-
-ap(
-r,
-0.3,
-{Size=UDim2.new(0,0,0,4),ImageTransparency=1},
-Enum.EasingStyle.Exponential,
-Enum.EasingDirection.InOut
-):Play()
-ap(
-az.ImageLabel,
-0.3,
-{ImageTransparency=1},
-Enum.EasingStyle.Exponential,
-Enum.EasingDirection.Out
-):Play()
+playVisTween(ap(b,0.32,{ImageTransparency=1},Enum.EasingStyle.Quint,Enum.EasingDirection.Out))
+playVisTween(ap(r,0.32,{ImageTransparency=1},Enum.EasingStyle.Quint,Enum.EasingDirection.Out))
+playVisTween(ap(az.ImageLabel,0.32,{ImageTransparency=1},Enum.EasingStyle.Quint,Enum.EasingDirection.Out))
 z:Set(false)
 aw.CanResize=false
 
-task.spawn(function()
-task.wait(0.4)
-
-if not aw.Closed then
+task.delay(0.33,function()
+if gen~=_visGen or not aw.Closed then
 return
 end
-
 aw.UIElements.Main.Visible=false
-
 if aw.OpenButtonMain and not aw.Destroyed and aw.IsOpenButtonEnabled then
 aw.OpenButtonMain:Visible(true)
 end
