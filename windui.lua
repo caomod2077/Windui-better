@@ -12584,10 +12584,10 @@ end
 
 function ao.New(ap,aq)
 local tabTwoCol
-if Window.CompactLayout then
-tabTwoCol = false
-elseif ap.TwoColumns ~= nil then
+if ap.TwoColumns ~= nil then
 tabTwoCol = (ap.TwoColumns == true)
+elseif Window.CompactLayout then
+tabTwoCol = false
 elseif ap.Columns ~= nil then
 tabTwoCol = (ap.Columns == 2)
 elseif Window and (Window.TwoColumns or Window.Columns == 2) then
